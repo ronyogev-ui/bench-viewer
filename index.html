@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Latency bench viewer</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, "Segoe UI", Arial, sans-serif; background: #0f1923; color: #e4e8ef; }
+  header { padding: 14px 18px; border-bottom: 1px solid #2d3a4a; }
+  header h1 { margin: 0; font-size: 18px; }
+  main { padding: 18px; display: grid; gap: 18px; max-width: 1100px; }
+  video { background: #000; border-radius: 10px; }
+  .panel { background: #17232f; border: 1px solid #2d3a4a; border-radius: 12px; padding: 16px; }
+  .eyebrow { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #9fb0c0; }
+  .big { font-size: 56px; font-weight: 800; line-height: 1.1; margin: 6px 0 10px; }
+  .big small { font-size: 16px; font-weight: 400; margin-left: 8px; color: #9fb0c0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td { padding: 5px 8px 5px 0; border-top: 1px solid #2d3a4a; vertical-align: top; }
+  td:first-child { color: #9fb0c0; white-space: nowrap; }
+  .err { color: #ff8a7a; margin-top: 8px; white-space: pre-wrap; }
+  button { font: inherit; border: 0; border-radius: 9px; background: #e4e8ef; color: #0f1923; }
+</style>
+</head>
+<body>
+<header><h1>Latency bench viewer</h1></header>
+<main>
+  <div>
+    <video id="v" muted playsinline autoplay style="width:min(100%,640px)"></video>
+    <button id="tap" hidden style="margin-top:10px;padding:14px 24px;font-size:17px">Tap to start the video</button>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Sender to screen, last 5 s · <span id="lab"></span></div>
+    <div class="big"><span id="med">-</span><small>ms median</small></div>
+    <table id="t"></table>
+    <div id="err" class="err"></div>
+    <pre id="steps" style="white-space:pre-wrap;font-size:12px;opacity:.75;margin-top:10px"></pre>
+    <p id="nolink" hidden>This page needs a link from the bench PC. Opened on its own it has nothing to connect to.</p>
+    <p style="margin-top:12px">Keep this page in front and the screen on until the status says FINISHED (about a minute and a half).</p>
+  </div>
+</main>
+<script>
+  // default playout, minimum, then 200 ms (the calibration run), unless the link says otherwise
+  if (!location.search) history.replaceState(null, '', location.pathname + '?jb=default,0,200&dur=20&settle=10' + location.hash);
+  if (!/[#&]t=/.test(location.hash)) document.getElementById('nolink').hidden = false;
+</script>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>
