@@ -27,7 +27,10 @@ export function linkCredentials() {
 export async function credentials(target, role, label) {
   const link = linkCredentials();
   if (link) return link;
-  const r = await fetch(`/api/cloud/token?target=${encodeURIComponent(target)}&role=${role}&label=${encodeURIComponent(label || '')}`);
+  // room=...: a test room with its own settings (made by the bench server); without it, the usual room
+  const room = new URLSearchParams(location.search).get('room');
+  const r = await fetch(`/api/cloud/token?target=${encodeURIComponent(target)}&role=${role}&label=${encodeURIComponent(label || '')}` +
+    (room ? `&room=${encodeURIComponent(room)}` : ''));
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `token request failed (${r.status})`);
   return j;
@@ -48,7 +51,10 @@ export async function connect(cred, say = () => {}) {
   const here = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(cred.url).hostname);
   await room.connect(cred.url, cred.token, here ? { rtcConfig: { iceServers: [] } } : undefined);
   const info = { target: cred.target, host: new URL(cred.url).host,
-    region: room.serverInfo && room.serverInfo.region || null, version: room.serverInfo && room.serverInfo.version || null };
+    region: room.serverInfo && room.serverInfo.region || null, version: room.serverInfo && room.serverInfo.version || null,
+    // identifiers the provider can look up: which of its machines answered, and this session's room ID
+    nodeId: room.serverInfo && room.serverInfo.nodeId || null, roomName: room.name || null,
+    roomSid: await Promise.race([room.getSid(), new Promise(r => setTimeout(() => r(null), 3000))]).catch(() => null) };
   say(`connected to ${info.host}${info.region ? ' (' + info.region + ')' : ''}`);
   return { LK, room, info };
 }

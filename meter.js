@@ -47,8 +47,10 @@ export class CodeReader {
     }
   }
   read(video) {
-    const vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh || video.readyState < 2) return null;
+    // a <video> element, or a decoded frame taken straight from the track (VideoFrame)
+    const raw = typeof VideoFrame !== 'undefined' && video instanceof VideoFrame;
+    const vw = raw ? video.displayWidth : video.videoWidth, vh = raw ? video.displayHeight : video.videoHeight;
+    if (!vw || !vh || (!raw && video.readyState < 2)) return null;
     const s = Math.max(2, Math.round(24 * vh / 1080));      // strip height in this picture
     let d;
     if (this.g) {

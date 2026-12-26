@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Live session</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="session.css">
+</head>
+<body>
+<header><h1>Live session</h1><span id="me"></span></header>
+
+<div id="start" class="center">
+  <h2 id="hello">Live session</h2>
+  <p id="intro">You have been invited to watch a live video.</p>
+  <button id="join" class="primary" hidden>Join</button>
+  <div id="err0" class="err"></div>
+</div>
+
+<div id="live" hidden>
+  <div class="status" id="status"></div>
+  <div class="tools" id="tools" hidden>
+    <button id="tPen" class="on">Pen</button>
+    <button id="tArrow">Arrow</button>
+    <button id="tPtr">Pointer</button>
+    <span class="sep"></span>
+    <span id="colors" class="row" style="margin:0"></span>
+    <span class="sep"></span>
+    <button id="undo">Undo</button>
+    <button id="clear">Clear</button>
+    <span class="sep"></span>
+    <button id="cam">Camera off</button>
+    <button id="mic">Microphone off</button>
+  </div>
+  <div id="err" class="err" style="padding:0 16px"></div>
+  <div class="wrap">
+    <div class="stage">
+      <video id="v" playsinline autoplay muted></video>
+      <canvas id="marks" class="marks"></canvas>
+      <div class="badge" id="badge">Waiting for the video</div>
+    </div>
+    <div class="side">
+      <div class="panel">
+        <div class="eyebrow">Consultant</div>
+        <div class="tile"><video id="doc" playsinline autoplay muted></video><div class="empty" id="docEmpty">No camera</div><div class="who" id="docWho" hidden></div></div>
+      </div>
+      <div class="panel">
+        <div class="eyebrow">Connection</div>
+        <table id="stats"></table>
+      </div>
+    </div>
+  </div>
+  <div id="sounds" hidden></div>
+</div>
+<script type="module" src="consult.js"></script>
+</body>
+</html>

@@ -59,12 +59,24 @@ function noteSender(s) {
 const clock = { samples: [], best: null };
 let obs = [];                          // displayed frames waiting for their sender time
 let lastN = null;
-const counts = { frames: 0, undecodable: 0, repeats: 0, unmapped: 0, late: 0, mismatch: 0 };
+const counts = { frames: 0, undecodable: 0, repeats: 0, unmapped: 0, late: 0, mismatch: 0,
+  skipped: 0,        // frame numbers that no callback ever saw: decoded but not shown (or shown and missed by the page)
+  longGaps: 0 };     // display times more than 1.5 refresh periods apart: a frame stayed on screen twice as long
+let seenN = null, lastD = null, presented = null, rafCount = 0, rafT = 0;
+const TAP = P.get('tap');              // tap=1: also take every decoded frame straight from the track (no video element)
+const tap = new Map();                 // frame number -> { t: frame in hand, raf: start of the next screen update }
+let tapWait = [], tapReader = null, tapInfo = null;
+(function rafLoop(ts) {
+  rafCount++; rafT = ts;
+  if (tapWait.length) { for (const x of tapWait) x.raf = ts; tapWait = []; }
+  requestAnimationFrame(rafLoop);
+})(0);
 const LATE_MS = 10;
 const live = [];                       // { t, lat } of the last 5 s
 const readCost = { sum: 0, n: 0 };
 let refreshHz = null;
-const phase = { idx: -1, state: 'wait', t0: 0, jb: null, knob: null, lat: [], latRecv: [], est: [], s0: null };
+const phase = { idx: -1, state: 'wait', t0: 0, jb: null, knob: null, lat: [], latRecv: [], est: [], s0: null,
+  lead: [], hold: [], tapInHand: [], tapToShown: [], tapToUpdate: [], c0: null, p0: null, raf0: 0 };
 let lastSnap = null;
 
 // ---------------------------------------------------------------- frames
@@ -74,6 +86,14 @@ function onFrame(now, md) {
   const n = reader.read(video);
   readCost.sum += performance.now() - t0; readCost.n++;
   counts.frames++;
+  if (md.presentedFrames != null) presented = md.presentedFrames;
+  if (n !== null) {
+    if (seenN !== null && n > seenN + 1 && n - seenN < 600) counts.skipped += n - seenN - 1;
+    if (seenN === null || n > seenN) seenN = n;
+  }
+  const period = refreshPeriod();
+  if (lastD != null && md.expectedDisplayTime - lastD > 1.5 * period) counts.longGaps++;
+  lastD = md.expectedDisplayTime;
   // A callback that starts late may read a NEWER frame than the one its metadata describes, which would understate the
   // latency by a frame. Those are counted and left out.
   if (t0 - now > LATE_MS) counts.late++;
@@ -81,11 +101,36 @@ function onFrame(now, md) {
   else if (n === lastN) counts.repeats++;
   else {
     lastN = n;
-    obs.push({ n, now, d: md.expectedDisplayTime, r: md.receiveTime, c: md.captureTime });
+    obs.push({ n, now, d: md.expectedDisplayTime, r: md.receiveTime, c: md.captureTime, p: md.processingDuration });
   }
   video.requestVideoFrameCallback(onFrame);
 }
 const reader = new CodeReader();
+let refreshNow = null;                 // screen refresh rate over the last seconds (from animation frames)
+function refreshPeriod() { return 1000 / (refreshNow || 60); }
+setInterval((() => { let c0 = rafCount, t0 = performance.now(); return () => {
+  const t = performance.now(); if (t - t0 > 900) { refreshNow = (rafCount - c0) * 1000 / (t - t0); c0 = rafCount; t0 = t; } }; })(), 1000);
+
+// tap=1: decoded frames straight from the track, read in the page as soon as they exist. Compared per frame number with
+// the video element: how long the element keeps a frame before its display time, and when a page that drew the frame
+// itself could first put it into a screen update.
+async function startTap(track) {
+  if (typeof MediaStreamTrackProcessor === 'undefined') { tapInfo = 'not supported by this browser'; report('tap: not supported'); return; }
+  tapReader = new CodeReader();
+  const rd = new MediaStreamTrackProcessor({ track: track.clone() }).readable.getReader();
+  tapInfo = 'running'; report('tap: reading decoded frames from the track');
+  for (;;) {
+    const { value: frame, done } = await rd.read();
+    if (done) break;
+    const t = performance.now();
+    const n = tapReader.read(frame);
+    frame.close();
+    if (n === null) continue;
+    const x = { t, raf: null };
+    tap.set(n, x); tapWait.push(x);
+    if (tap.size > 1500) { let k = tap.size - 1000; for (const key of tap.keys()) { if (k-- <= 0) break; tap.delete(key); } }
+  }
+}
 
 function resolve() {
   if (!clock.best) return;
@@ -102,6 +147,14 @@ function resolve() {
       phase.lat.push(lat);
       if (o.r != null) phase.latRecv.push(o.r - src);
       if (o.c != null) phase.est.push(o.d - o.c);
+      phase.lead.push(o.d - o.now);                     // display time ahead of the screen update that reported it
+      if (o.r != null) phase.hold.push(o.d - o.r - (o.p != null ? o.p * 1000 : 0));   // decoded -> display, per frame
+      const x = tap.get(o.n);
+      if (x) {
+        phase.tapInHand.push(x.t - src);                // frame enters the sender -> decoded frame in the page's hands
+        phase.tapToShown.push(o.d - x.t);               // ... -> the video element's display time for that frame
+        if (x.raf != null) phase.tapToUpdate.push(x.raf - x.t);   // ... -> start of the next screen update
+      }
     }
   }
   obs = keep;
@@ -212,7 +265,9 @@ function pathSummary(s) {
   if (!s || !s.pair) return {};
   return { rttMs: s.pair.currentRoundTripTime != null ? s.pair.currentRoundTripTime * 1000 : null,
     localType: s.local && s.local.candidateType, remoteType: s.remote && s.remote.candidateType,
-    protocol: s.local && (s.local.relayProtocol || s.local.protocol) };
+    protocol: s.local && (s.local.relayProtocol || s.local.protocol),
+    // the media server's end of the path (its address, not ours)
+    server: s.remote && s.remote.address ? `${s.remote.address}:${s.remote.port}` : null };
 }
 
 async function post(s1) {
@@ -228,6 +283,20 @@ async function post(s1) {
     transport: SFU ? 'media server' : 'direct', sfu: sfuInfo, page: location.origin + location.pathname, jbBefore, streamEvents: streamEvents.slice(-20),
     rx: rxSummary(phase.s0, s1), path: pathSummary(s1), sender: senderStats, sentInRun, rxMinHeight: phase.rxMinH,
     counts: Object.assign({}, counts), refreshHz,
+    // this run only (the counts above run from the page's start)
+    run: (() => {
+      const c = {}; for (const k in counts) c[k] = counts[k] - (phase.c0 ? phase.c0[k] : 0);
+      const rx = rxSummary(phase.s0, s1), sec = (performance.now() - phase.t0) / 1000;
+      const shown = presented != null && phase.p0 != null ? presented - phase.p0 : null;
+      return Object.assign(c, { seconds: sec, decoded: rx.framesDecoded, presented: shown,
+        notPresented: shown != null && rx.framesDecoded != null ? rx.framesDecoded - shown : null,
+        refreshHz: (rafCount - phase.raf0) / sec });
+    })(),
+    hold: summarize(phase.hold),                       // decoded -> display time, per frame (needs processingDuration)
+    lead: summarize(phase.lead),                       // display time ahead of the screen update that reported the frame
+    tap: TAP ? { state: tapInfo, inHand: summarize(phase.tapInHand), toShown: summarize(phase.tapToShown),
+      toUpdate: summarize(phase.tapToUpdate) } : null,
+    room: P.get('room') || null,
     readCostMs: readCost.n ? readCost.sum / readCost.n : null, reader: reader.kind,
     hwStatsCapture: !!hwCapture,
     frameMetadata: Object.assign({}, meta),            // which per-frame fields this browser gives
@@ -279,6 +348,8 @@ async function tick() {
       if (now - phase.t0 >= SETTLE * 1000) {
         phase.s0 = await snap();
         phase.lat = []; phase.latRecv = []; phase.est = [];
+        phase.lead = []; phase.hold = []; phase.tapInHand = []; phase.tapToShown = []; phase.tapToUpdate = [];
+        phase.c0 = Object.assign({}, counts); phase.p0 = presented; phase.raf0 = rafCount;
         sentInRun = { samples: 0, minHeight: Infinity, minFps: Infinity, limitedSeconds: 0 }; phase.rxMinH = null;
         phase.state = 'measure'; phase.t0 = performance.now();
       }
@@ -320,7 +391,8 @@ function render() {
     row('Sender', senderStats ? `${senderStats.encoder || '-'} · encode ${fmt(senderStats.encodeMs, 2)} ms · ${fmt(senderStats.kbps, 0)} kbps` : '-') +
     row('Frames', `${counts.frames} shown · ${counts.undecodable} unread · ${counts.late} late · ${counts.unmapped} unmapped`) +
     row('Code read', `${reader.kind} · ${fmt(readCost.n ? readCost.sum / readCost.n : null, 2)} ms per frame`) +
-    row('Screen refresh', refreshHz ? `${fmt(refreshHz, 0)} Hz` : '-') +
+    row('Screen refresh', refreshNow ? `${fmt(refreshNow, 0)} Hz` : '-') +
+    row('Not shown / held twice', `${counts.skipped} frame numbers never seen · ${counts.longGaps} long gaps`) +
     row('This browser gives', `${Object.keys(meta).filter(k => meta[k]).join(', ') || 'no frame times yet'}`) +
     (posted.length ? row('Results', posted.join('<br>')) : '');
   $('lab').textContent = LABEL;
@@ -354,6 +426,7 @@ async function startSfu() {
       playoutDelayHint: 'playoutDelayHint' in receiver ? receiver.playoutDelayHint : undefined };
     video.srcObject = new MediaStream([track.mediaStreamTrack]);
     report('track received');
+    if (TAP) startTap(track.mediaStreamTrack).catch(e => { tapInfo = String(e && e.message || e); report(`tap: ${tapInfo}`); });
     video.play().catch(e => {
       report(`play refused: ${e && e.name}`);
       $('tap').hidden = false;
